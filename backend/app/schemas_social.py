@@ -1,7 +1,6 @@
 from datetime import datetime
-from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class CreateThreadIn(BaseModel):
@@ -38,22 +37,22 @@ class DiscussionThreadDetail(DiscussionThreadOut):
 
 
 class CreateAssignmentIn(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    class_name: Annotated[
-        str,
-        Field(alias="class", min_length=1, max_length=32),
-    ]
+    class_name: str = Field(min_length=1, max_length=32)
     title: str = Field(min_length=3, max_length=200)
     description: str = Field(default="", max_length=4000)
     due_at: datetime | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def accept_class_alias(cls, data):
+        if isinstance(data, dict) and "class" in data and "class_name" not in data:
+            return {**data, "class_name": data["class"]}
+        return data
+
 
 class AssignmentOut(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
     id: int
-    class_name: Annotated[str, Field(alias="class")]
+    class_name: str
     title: str
     description: str
     created_by: int

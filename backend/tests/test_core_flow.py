@@ -65,6 +65,12 @@ def test_register_task_submit_and_rating_flow():
         assert path.status_code == 200
         assert "steps" in path.json()
 
+        logout = client.post("/api/auth/logout")
+        assert logout.status_code == 200
+
+        after_logout = client.get("/api/me")
+        assert after_logout.status_code == 401
+
 
 def test_social_discussion_flow():
     with TestClient(app) as client:
@@ -170,6 +176,13 @@ def test_admin_crud_video_upload_and_teacher_analytics():
         assert video_body["object_key"].startswith("videos/")
         assert video_body["url"].startswith("http://127.0.0.1:9000/volter-videos/videos/")
 
+        bad_video = client.post(
+            "/api/admin/videos",
+            data={"lesson_id": str(lesson_id)},
+            files={"file": ("lesson.txt", b"not-video", "text/plain")},
+        )
+        assert bad_video.status_code == 422
+
         analytics = client.get("/api/teacher/classes/10/analytics/topics")
         assert analytics.status_code == 200
         assert "topics" in analytics.json()
@@ -181,3 +194,18 @@ def test_admin_crud_video_upload_and_teacher_analytics():
         export = client.get("/api/teacher/classes/10/analytics/export.csv")
         assert export.status_code == 200
         assert "user_id,fullname,class" in export.text
+
+
+def test_logout_all_revokes_other_sessions():
+    with TestClient(app) as first, TestClient(app) as second:
+        assert first.post("/api/auth/login", json={"login": "user1", "password": "123456"}).status_code == 200
+        assert second.post("/api/auth/login", json={"login": "user1", "password": "123456"}).status_code == 200
+
+        assert first.get("/api/me").status_code == 200
+        assert second.get("/api/me").status_code == 200
+
+        logout_all = first.post("/api/auth/logout-all")
+        assert logout_all.status_code == 200
+        assert logout_all.json()["revoked"] >= 2
+
+        assert second.get("/api/me").status_code == 401

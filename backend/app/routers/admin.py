@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
+from ..config import settings
 from ..db import get_db
 from ..models import (
     Achievement,
@@ -34,6 +35,7 @@ from ..schemas_tasks import TaskDetail, TaskHintOut, TaskOptionOut
 from ..services.storage import upload_video_object
 
 router = APIRouter()
+_UPLOAD_CHUNK_SIZE = 1024 * 1024
 
 
 def _require_admin(request: Request, db: Session) -> User:
@@ -146,6 +148,21 @@ def _video_out(video: VideoAsset) -> VideoAssetOut:
         uploaded_by=video.uploaded_by,
         created_at=video.created_at,
     )
+
+
+async def _read_limited_upload(file: UploadFile) -> bytes:
+    data = bytearray()
+    while True:
+        chunk = await file.read(_UPLOAD_CHUNK_SIZE)
+        if not chunk:
+            break
+        data.extend(chunk)
+        if len(data) > settings.max_video_upload_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Video exceeds max size of {settings.max_video_upload_bytes} bytes",
+            )
+    return bytes(data)
 
 
 @router.get("/blocks", response_model=list[BlockItem])
@@ -371,10 +388,13 @@ async def upload_video(
 ):
     user = _require_admin(request, db)
     content_type = file.content_type or "application/octet-stream"
-    if not content_type.startswith("video/"):
-        raise HTTPException(status_code=422, detail="Only video/* uploads are allowed")
+    if content_type not in settings.allowed_video_content_types:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported video content type. Allowed: {', '.join(settings.allowed_video_content_types)}",
+        )
 
-    raw = await file.read()
+    raw = await _read_limited_upload(file)
     if not raw:
         raise HTTPException(status_code=422, detail="Empty upload")
 
@@ -419,4 +439,3 @@ def list_videos(request: Request, lesson_id: int | None = None, db: Session = De
     if lesson_id is not None:
         query = query.filter(VideoAsset.lesson_id == lesson_id)
     return [_video_out(video) for video in query.order_by(VideoAsset.created_at.desc()).all()]
-

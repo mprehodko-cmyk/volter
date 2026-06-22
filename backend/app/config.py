@@ -6,6 +6,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+_APP_ENV = os.getenv("APP_ENV", "dev")
+
 
 def _as_bool(v: str, default: bool = False) -> bool:
     if v is None:
@@ -13,9 +15,14 @@ def _as_bool(v: str, default: bool = False) -> bool:
     return v.strip().lower() in ("1", "true", "yes", "y", "on")
 
 
+def _env_bool(name: str, *, dev_default: bool, prod_default: bool) -> bool:
+    default = prod_default if _APP_ENV.lower() == "prod" else dev_default
+    return _as_bool(os.getenv(name), default)
+
+
 class Settings(BaseModel):
     # app
-    app_env: str = os.getenv("APP_ENV", "dev")  # dev|prod
+    app_env: str = _APP_ENV  # dev|prod
     log_level: str = os.getenv("LOG_LEVEL", "INFO").upper()
     secret_key: str = os.getenv("SECRET_KEY", "dev-secret-change-me")
 
@@ -38,15 +45,21 @@ class Settings(BaseModel):
     s3_secret_key: str = os.getenv("S3_SECRET_KEY", "volter-secret")
     s3_bucket_videos: str = os.getenv("S3_BUCKET_VIDEOS", "volter-videos")
     s3_region: str = os.getenv("S3_REGION", "us-east-1")
+    max_video_upload_bytes: int = int(os.getenv("MAX_VIDEO_UPLOAD_BYTES", str(250 * 1024 * 1024)))
+    allowed_video_content_types: list[str] = [
+        x.strip()
+        for x in os.getenv("ALLOWED_VIDEO_CONTENT_TYPES", "video/mp4,video/webm,video/ogg,video/quicktime").split(",")
+        if x.strip()
+    ]
 
     # db
     db_url: str = os.getenv("DATABASE_URL", "sqlite:///./data/volter.db")
     db_echo: bool = _as_bool(os.getenv("DB_ECHO", "false"))
-    auto_create_schema: bool = _as_bool(os.getenv("AUTO_CREATE_SCHEMA", "true"))
+    auto_create_schema: bool = _env_bool("AUTO_CREATE_SCHEMA", dev_default=True, prod_default=False)
 
     # seeds (обычно включены в dev, выключены в prod)
-    seed_test_users: bool = _as_bool(os.getenv("SEED_TEST_USERS", "true"))
-    seed_content: bool = _as_bool(os.getenv("SEED_CONTENT", "true"))
+    seed_test_users: bool = _env_bool("SEED_TEST_USERS", dev_default=True, prod_default=False)
+    seed_content: bool = _env_bool("SEED_CONTENT", dev_default=True, prod_default=False)
 
     # cookies
     session_cookie_name: str = os.getenv("SESSION_COOKIE_NAME", "volter_session")

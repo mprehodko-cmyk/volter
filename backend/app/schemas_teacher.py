@@ -1,14 +1,10 @@
-from typing import Annotated
-
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
 
 class StudentAnalyticsItem(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
     user_id: int
     fullname: str
-    class_name: Annotated[str, Field(alias="class")]
+    class_name: str
     total_points: int
     completed_lessons: int
     solved_tasks: int
@@ -19,9 +15,7 @@ class StudentAnalyticsItem(BaseModel):
 
 
 class ClassAnalyticsResponse(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    class_name: Annotated[str, Field(alias="class")]
+    class_name: str
     students_count: int
     avg_points: int
     avg_accuracy_pct: int
@@ -37,9 +31,7 @@ class TopicAnalyticsItem(BaseModel):
 
 
 class ClassTopicAnalyticsResponse(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    class_name: Annotated[str, Field(alias="class")]
+    class_name: str
     topics: list[TopicAnalyticsItem]
 
 
@@ -52,8 +44,6 @@ class DailyAnalyticsItem(BaseModel):
 
 
 class ClassTimelineAnalyticsResponse(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    class_name: Annotated[str, Field(alias="class")]
+    class_name: str
     days: list[DailyAnalyticsItem]
 
