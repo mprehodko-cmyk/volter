@@ -17,4 +17,8 @@ def me(request: Request, db: Session = Depends(get_db)):
         fullname=user.fullname,
         class_name=user.class_name,
         birthdate=user.birthdate,
+        role=user.role,
+        total_points=user.total_points,
+        current_streak=user.current_streak,
+        best_streak=user.best_streak,
     )

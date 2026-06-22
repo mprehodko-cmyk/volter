@@ -61,6 +61,7 @@ def seed_test_users(db: Session) -> None:
             password_hash=hash_password(u["password"]),
             fullname=u["fullname"],
             class_name=u["class"],
+            role="admin" if u["login"] == "admin" else "student",
             birthdate=_parse_birthdate(u["birthdate"]),
             registered=_parse_registered(u["registered"]),
             last_login=None,

@@ -27,6 +27,10 @@ class LessonWithProgress(BaseModel):
     id: int
     title: str
     summary: str
+    video_url: Optional[str] = None
+    duration_sec: Optional[int] = None
+    difficulty: str
+    topic: str
     order_index: int
 
     status: str

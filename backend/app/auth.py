@@ -8,7 +8,7 @@ from .config import settings
 from .models import User
 
 
-_serializer = URLSafeSerializer(settings.secret_key, salt="papirus-session")
+_serializer = URLSafeSerializer(settings.secret_key, salt="volter-session")
 
 
 def set_session_cookie(resp: Response, user_id: int) -> None:

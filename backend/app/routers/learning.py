@@ -1,36 +1,33 @@
 from __future__ import annotations
 
 from datetime import datetime
-from fastapi import APIRouter, Depends, Request, HTTPException
-from sqlalchemy.orm import Session
-from sqlalchemy import func, case
 
-from ..db import get_db
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
 from ..auth import get_current_user
+from ..db import get_db
 from ..models import (
+    Achievement,
     Block,
     Lesson,
-    UserLessonProgress,
-    UserHistoryEvent,
     UserAchievement,
-    Achievement,
+    UserHistoryEvent,
+    UserLessonProgress,
 )
-from ..schemas_content import LearningSummary, LearningRecentItem, AchievementItem
 from ..schemas_actions import (
-    UpdateLessonProgressIn,
-    LessonProgressOut,
     ActionResult,
     BlockWithProgress,
+    LessonProgressOut,
     LessonWithProgress,
+    UpdateLessonProgressIn,
 )
+from ..schemas_content import AchievementItem, LearningRecentItem, LearningSummary
 from ..services.achievement_rules import apply_achievement_rules
+from ..services.activity import add_daily_activity
 
 router = APIRouter()
 
-
-# ===========
-# READ (как было) + полезные “view” эндпоинты под UI
-# ===========
 
 @router.get("/summary", response_model=LearningSummary)
 def learning_summary(request: Request, db: Session = Depends(get_db)):
@@ -44,66 +41,69 @@ def learning_summary(request: Request, db: Session = Depends(get_db)):
         .all()
     )
 
-    recent = []
-    for idx, e in enumerate(events, start=1):
-        lesson_topic = e.title.replace("Завершён ", "").strip()
-        recent.append(
-            LearningRecentItem(
-                title=f"ПОСЛЕДНИЙ БЛОК ИЗУЧЕНИЯ {idx}",
-                lesson_topic=lesson_topic,
-                brief=e.detail.replace("КРАТКАЯ ИНФА:", "").strip() if e.detail else "",
-            )
+    recent = [
+        LearningRecentItem(
+            title=f"Последний блок изучения {idx}",
+            lesson_topic=e.title.replace("Завершён ", "").strip(),
+            brief=e.detail.replace("Краткая инфо:", "").strip() if e.detail else "",
         )
-
-    purpose = [
-        "Прокачать базу по темам и видеть личный прогресс",
-        "Собирать историю обучения и достижения",
-        "Дальше — тесты/задания и реальные блоки контента",
+        for idx, e in enumerate(events, start=1)
     ]
 
-    return LearningSummary(recent=recent, purpose=purpose)
+    return LearningSummary(
+        recent=recent,
+        purpose=[
+            "Прокачать базу по темам и видеть личный прогресс",
+            "Решать интерактивные задания с мгновенной проверкой",
+            "Получать достижения, очки и рекомендации по сложности",
+        ],
+    )
 
 
 @router.get("/blocks/{block_id}", response_model=BlockWithProgress)
 def block_with_progress(block_id: int, request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
 
-    b = db.query(Block).filter(Block.id == block_id).first()
-    if not b:
+    block = db.query(Block).filter(Block.id == block_id).first()
+    if not block:
         raise HTTPException(status_code=404, detail="Block not found")
 
     lessons = (
         db.query(Lesson)
-        .filter(Lesson.block_id == b.id)
+        .filter(Lesson.block_id == block.id)
         .order_by(Lesson.order_index.asc())
         .all()
     )
-
     progress_rows = (
         db.query(UserLessonProgress)
-        .filter(UserLessonProgress.user_id == user.id, UserLessonProgress.lesson_id.in_([l.id for l in lessons]))
+        .filter(
+            UserLessonProgress.user_id == user.id,
+            UserLessonProgress.lesson_id.in_([lesson.id for lesson in lessons] or [-1]),
+        )
         .all()
     )
-    prog_map = {p.lesson_id: p for p in progress_rows}
+    progress_map = {row.lesson_id: row for row in progress_rows}
 
-    out_lessons = []
+    out_lessons: list[LessonWithProgress] = []
     completed = 0
-
-    for l in lessons:
-        p = prog_map.get(l.id)
-        status = p.status if p else "not_started"
-        progress_pct = p.progress_pct if p else 0
-        completed_at = p.completed_at if p else None
-
+    for lesson in lessons:
+        progress = progress_map.get(lesson.id)
+        status = progress.status if progress else "not_started"
+        progress_pct = progress.progress_pct if progress else 0
+        completed_at = progress.completed_at if progress else None
         if status == "completed":
             completed += 1
 
         out_lessons.append(
             LessonWithProgress(
-                id=l.id,
-                title=l.title,
-                summary=l.summary,
-                order_index=l.order_index,
+                id=lesson.id,
+                title=lesson.title,
+                summary=lesson.summary,
+                video_url=lesson.video_url,
+                duration_sec=lesson.duration_sec,
+                difficulty=lesson.difficulty,
+                topic=lesson.topic,
+                order_index=lesson.order_index,
                 status=status,
                 progress_pct=progress_pct,
                 completed_at=completed_at,
@@ -111,24 +111,18 @@ def block_with_progress(block_id: int, request: Request, db: Session = Depends(g
         )
 
     total = len(out_lessons)
-    pct = int((completed / total) * 100) if total else 0
-
     return BlockWithProgress(
-        block_id=b.id,
-        code=b.code,
-        title=b.title,
-        description=b.description,
-        order_index=b.order_index,
+        block_id=block.id,
+        code=block.code,
+        title=block.title,
+        description=block.description,
+        order_index=block.order_index,
         total_lessons=total,
         completed_lessons=completed,
-        progress_pct=pct,
+        progress_pct=int((completed / total) * 100) if total else 0,
         lessons=out_lessons,
     )
 
-
-# ===========
-# ACTIONS: прогресс по урокам + история + авто-достижения
-# ===========
 
 def _validate_status(status: str) -> str:
     allowed = {"not_started", "in_progress", "completed"}
@@ -138,22 +132,22 @@ def _validate_status(status: str) -> str:
 
 
 def _get_lesson_or_404(db: Session, lesson_id: int) -> Lesson:
-    l = db.query(Lesson).filter(Lesson.id == lesson_id).first()
-    if not l:
+    lesson = db.query(Lesson).filter(Lesson.id == lesson_id).first()
+    if not lesson:
         raise HTTPException(status_code=404, detail="Lesson not found")
-    return l
+    return lesson
 
 
 def _get_or_create_progress(db: Session, user_id: int, lesson_id: int) -> UserLessonProgress:
-    p = (
+    progress = (
         db.query(UserLessonProgress)
         .filter(UserLessonProgress.user_id == user_id, UserLessonProgress.lesson_id == lesson_id)
         .first()
     )
-    if p:
-        return p
+    if progress:
+        return progress
 
-    p = UserLessonProgress(
+    progress = UserLessonProgress(
         user_id=user_id,
         lesson_id=lesson_id,
         status="not_started",
@@ -161,13 +155,20 @@ def _get_or_create_progress(db: Session, user_id: int, lesson_id: int) -> UserLe
         updated_at=datetime.utcnow(),
         completed_at=None,
     )
-    db.add(p)
+    db.add(progress)
     db.commit()
-    db.refresh(p)
-    return p
+    db.refresh(progress)
+    return progress
 
 
-def _add_history(db: Session, user_id: int, event_type: str, title: str, detail: str = "", payload: dict | None = None):
+def _add_history(
+    db: Session,
+    user_id: int,
+    event_type: str,
+    title: str,
+    detail: str = "",
+    payload: dict | None = None,
+) -> None:
     db.add(
         UserHistoryEvent(
             user_id=user_id,
@@ -180,15 +181,15 @@ def _add_history(db: Session, user_id: int, event_type: str, title: str, detail:
     )
 
 
-def _to_achievement_item(a: Achievement, unlocked_at) -> AchievementItem:
+def _to_achievement_item(achievement: Achievement, unlocked_at) -> AchievementItem:
     return AchievementItem(
-        id=a.id,
-        code=a.code,
-        title=a.title,
-        description=a.description,
-        points=a.points,
-        badge_text=a.badge_text,
-        order_index=a.order_index,
+        id=achievement.id,
+        code=achievement.code,
+        title=achievement.title,
+        description=achievement.description,
+        points=achievement.points,
+        badge_text=achievement.badge_text,
+        order_index=achievement.order_index,
         unlocked=True,
         unlocked_at=unlocked_at,
     )
@@ -197,37 +198,28 @@ def _to_achievement_item(a: Achievement, unlocked_at) -> AchievementItem:
 def _fetch_unlocked_items(db: Session, user_id: int, achievements: list[Achievement]) -> list[AchievementItem]:
     if not achievements:
         return []
-
-    ids = [a.id for a in achievements]
-    uas = (
+    ids = [achievement.id for achievement in achievements]
+    rows = (
         db.query(UserAchievement)
         .filter(UserAchievement.user_id == user_id, UserAchievement.achievement_id.in_(ids))
         .all()
     )
-    ua_map = {x.achievement_id: x.unlocked_at for x in uas}
-
-    items: list[AchievementItem] = []
-    for a in achievements:
-        items.append(_to_achievement_item(a, ua_map.get(a.id)))
-    return items
+    unlocked_at_by_id = {row.achievement_id: row.unlocked_at for row in rows}
+    return [_to_achievement_item(a, unlocked_at_by_id.get(a.id)) for a in achievements]
 
 
 @router.post("/lessons/{lesson_id}/start", response_model=ActionResult)
 def start_lesson(lesson_id: int, request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     lesson = _get_lesson_or_404(db, lesson_id)
+    progress = _get_or_create_progress(db, user.id, lesson.id)
 
-    p = _get_or_create_progress(db, user.id, lesson.id)
-
-    # idempotent: если уже started/completed — не плодим события
-    prev_status = p.status
-    if p.status == "not_started":
-        p.status = "in_progress"
-        if p.progress_pct == 0:
-            p.progress_pct = 1
-        p.updated_at = datetime.utcnow()
+    if progress.status == "not_started":
+        progress.status = "in_progress"
+        progress.progress_pct = max(progress.progress_pct, 1)
+        progress.updated_at = datetime.utcnow()
         db.commit()
-        db.refresh(p)
+        db.refresh(progress)
 
         _add_history(
             db,
@@ -239,87 +231,90 @@ def start_lesson(lesson_id: int, request: Request, db: Session = Depends(get_db)
         )
         db.commit()
 
-    # достижения при старте обычно не выдаём
     return ActionResult(
         progress=LessonProgressOut(
             lesson_id=lesson.id,
-            status=p.status,
-            progress_pct=p.progress_pct,
-            updated_at=p.updated_at,
-            completed_at=p.completed_at,
+            status=progress.status,
+            progress_pct=progress.progress_pct,
+            updated_at=progress.updated_at,
+            completed_at=progress.completed_at,
         ),
         unlocked_achievements=[],
     )
 
 
 @router.post("/lessons/{lesson_id}/progress", response_model=ActionResult)
-def update_progress(lesson_id: int, payload: UpdateLessonProgressIn, request: Request, db: Session = Depends(get_db)):
+def update_progress(
+    lesson_id: int,
+    payload: UpdateLessonProgressIn,
+    request: Request,
+    db: Session = Depends(get_db),
+):
     user = get_current_user(request, db)
     lesson = _get_lesson_or_404(db, lesson_id)
+    progress = _get_or_create_progress(db, user.id, lesson.id)
 
-    p = _get_or_create_progress(db, user.id, lesson.id)
+    prev_status = progress.status
+    prev_pct = progress.progress_pct
+    prev_completed_at = progress.completed_at
 
-    prev_status = p.status
-    prev_pct = p.progress_pct
-    prev_completed_at = p.completed_at
-
-    # применяем изменения
     if payload.status is not None:
-        p.status = _validate_status(payload.status)
-
+        progress.status = _validate_status(payload.status)
     if payload.progress_pct is not None:
-        p.progress_pct = int(payload.progress_pct)
+        progress.progress_pct = int(payload.progress_pct)
 
-    # автологика статуса по процентам
-    if p.progress_pct >= 100:
-        p.progress_pct = 100
-        p.status = "completed"
-    elif p.progress_pct > 0 and p.status == "not_started":
-        p.status = "in_progress"
+    if progress.progress_pct >= 100:
+        progress.progress_pct = 100
+        progress.status = "completed"
+    elif progress.progress_pct > 0 and progress.status == "not_started":
+        progress.status = "in_progress"
 
-    # completed_at
-    if p.status == "completed" and p.completed_at is None:
-        p.completed_at = datetime.utcnow()
-    if p.status != "completed":
-        p.completed_at = None
+    if progress.status == "completed" and progress.completed_at is None:
+        progress.completed_at = datetime.utcnow()
+    if progress.status != "completed":
+        progress.completed_at = None
 
-    p.updated_at = datetime.utcnow()
+    progress.updated_at = datetime.utcnow()
     db.commit()
-    db.refresh(p)
+    db.refresh(progress)
 
-    # история: пишем событие только если реально что-то поменялось
-    if (p.status != prev_status) or (p.progress_pct != prev_pct) or (p.completed_at != prev_completed_at):
-        if p.status == "completed" and prev_status != "completed":
+    changed = (
+        progress.status != prev_status
+        or progress.progress_pct != prev_pct
+        or progress.completed_at != prev_completed_at
+    )
+    if changed:
+        if progress.status == "completed" and prev_status != "completed":
             _add_history(
                 db,
                 user.id,
                 "lesson_completed",
                 title=f"Завершён {lesson.title}",
-                detail=f"КРАТКАЯ ИНФА: {lesson.summary or ''}".strip(),
+                detail=f"Краткая инфо: {lesson.summary or ''}".strip(),
                 payload={"lesson_id": lesson.id, "block_id": lesson.block_id},
             )
+            add_daily_activity(db, user, lessons_completed=1)
         else:
             _add_history(
                 db,
                 user.id,
                 "lesson_progress",
                 title=f"Прогресс по {lesson.title}",
-                detail=f"Статус: {p.status}, Прогресс: {p.progress_pct}%",
+                detail=f"Статус: {progress.status}, прогресс: {progress.progress_pct}%",
                 payload={"lesson_id": lesson.id, "block_id": lesson.block_id},
             )
         db.commit()
 
-    # авто-выдача достижений
     newly = apply_achievement_rules(db, user.id)
     unlocked_items = _fetch_unlocked_items(db, user.id, newly)
 
     return ActionResult(
         progress=LessonProgressOut(
             lesson_id=lesson.id,
-            status=p.status,
-            progress_pct=p.progress_pct,
-            updated_at=p.updated_at,
-            completed_at=p.completed_at,
+            status=progress.status,
+            progress_pct=progress.progress_pct,
+            updated_at=progress.updated_at,
+            completed_at=progress.completed_at,
         ),
         unlocked_achievements=unlocked_items,
     )
@@ -327,7 +322,6 @@ def update_progress(lesson_id: int, payload: UpdateLessonProgressIn, request: Re
 
 @router.post("/lessons/{lesson_id}/complete", response_model=ActionResult)
 def complete_lesson(lesson_id: int, request: Request, db: Session = Depends(get_db)):
-    # просто прокидываем в /progress с completed+100
     return update_progress(
         lesson_id=lesson_id,
         payload=UpdateLessonProgressIn(status="completed", progress_pct=100),
