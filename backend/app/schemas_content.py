@@ -17,7 +17,18 @@ class LessonItem(BaseModel):
     block_id: int
     title: str
     summary: str
+    video_url: Optional[str] = None
+    duration_sec: Optional[int] = None
+    grade_from: Optional[int] = None
+    grade_to: Optional[int] = None
+    difficulty: str
+    topic: str
     order_index: int
+
+
+class LessonDetail(LessonItem):
+    content: str
+    tasks_count: int = 0
 
 
 class BlockDetail(BaseModel):

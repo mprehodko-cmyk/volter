@@ -31,9 +31,16 @@ class Settings(BaseModel):
 
     # static frontend (optional)
     frontend_dir: str | None = os.getenv("FRONTEND_DIR") or None
+    # S3-compatible video storage. In docker-compose this points to MinIO.
+    s3_endpoint_url: str = os.getenv("S3_ENDPOINT_URL", "http://127.0.0.1:9000")
+    s3_public_base_url: str = os.getenv("S3_PUBLIC_BASE_URL", "http://127.0.0.1:9000")
+    s3_access_key: str = os.getenv("S3_ACCESS_KEY", "volter")
+    s3_secret_key: str = os.getenv("S3_SECRET_KEY", "volter-secret")
+    s3_bucket_videos: str = os.getenv("S3_BUCKET_VIDEOS", "volter-videos")
+    s3_region: str = os.getenv("S3_REGION", "us-east-1")
 
     # db
-    db_url: str = os.getenv("DATABASE_URL", "sqlite:///./data/papirus.db")
+    db_url: str = os.getenv("DATABASE_URL", "sqlite:///./data/volter.db")
     db_echo: bool = _as_bool(os.getenv("DB_ECHO", "false"))
     auto_create_schema: bool = _as_bool(os.getenv("AUTO_CREATE_SCHEMA", "true"))
 
@@ -42,7 +49,7 @@ class Settings(BaseModel):
     seed_content: bool = _as_bool(os.getenv("SEED_CONTENT", "true"))
 
     # cookies
-    session_cookie_name: str = os.getenv("SESSION_COOKIE_NAME", "papirus_session")
+    session_cookie_name: str = os.getenv("SESSION_COOKIE_NAME", "volter_session")
     cookie_secure: bool = _as_bool(os.getenv("COOKIE_SECURE", "false"))
     cookie_samesite: str = os.getenv("COOKIE_SAMESITE", "lax")  # lax|strict|none
 

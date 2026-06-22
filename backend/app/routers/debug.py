@@ -21,6 +21,8 @@ def users_list(db: Session = Depends(get_db)):
             "login": u.login,
             "fullname": u.fullname,
             "class": u.class_name,
+            "role": u.role,
+            "total_points": u.total_points,
             "birthdate": u.birthdate.isoformat() if u.birthdate else None,
             "registered": u.registered.isoformat(),
             "last_login": u.last_login.isoformat() if u.last_login else None,

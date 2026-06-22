@@ -1,29 +1,21 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List
+from typing import Callable
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
-from sqlalchemy import func, case
 
 from ..models import (
     Achievement,
+    Task,
+    TaskAttempt,
+    User,
     UserAchievement,
-    UserLessonProgress,
+    UserDailyActivity,
     UserHistoryEvent,
-    Block,
-    Lesson,
+    UserLessonProgress,
 )
-
-
-# Простые “правила” выдачи достижений (MVP)
-# Можно расширять/менять как угодно.
-RULES = [
-    ("A01", "completed_lessons", 1),
-    ("A02", "completed_lessons", 3),
-    ("A03", "completed_lessons", 5),
-    ("A04", "completed_blocks", 1),
-]
 
 
 def _is_unlocked(db: Session, user_id: int, achievement_id: int) -> bool:
@@ -38,101 +30,132 @@ def _is_unlocked(db: Session, user_id: int, achievement_id: int) -> bool:
     )
 
 
-def _unlock(db: Session, user_id: int, a: Achievement) -> UserAchievement:
-    ua = UserAchievement(
-        user_id=user_id,
-        achievement_id=a.id,
-        unlocked_at=datetime.utcnow(),
+def _unlock(db: Session, user_id: int, achievement: Achievement) -> None:
+    db.add(
+        UserAchievement(
+            user_id=user_id,
+            achievement_id=achievement.id,
+            unlocked_at=datetime.utcnow(),
+        )
     )
-    db.add(ua)
-
-    # Событие в историю
     db.add(
         UserHistoryEvent(
             user_id=user_id,
             event_type="achievement_unlocked",
-            title=f"Получено достижение: {a.title}",
-            detail=a.description or "",
-            payload={"achievement_id": a.id, "code": a.code},
+            title=f"Получено достижение: {achievement.title}",
+            detail=achievement.description or "",
+            payload={"achievement_id": achievement.id, "code": achievement.code},
             created_at=datetime.utcnow(),
         )
     )
-    return ua
 
 
-def _completed_lessons_count(db: Session, user_id: int) -> int:
+def _completed_lessons(db: Session, user_id: int) -> int:
     return (
         db.query(UserLessonProgress)
+        .filter(UserLessonProgress.user_id == user_id, UserLessonProgress.status == "completed")
+        .count()
+    )
+
+
+def _solved_tasks(db: Session, user_id: int) -> int:
+    return (
+        db.query(TaskAttempt.task_id)
+        .filter(TaskAttempt.user_id == user_id, TaskAttempt.is_correct == True)
+        .distinct()
+        .count()
+    )
+
+
+def _hard_tasks(db: Session, user_id: int) -> int:
+    return (
+        db.query(TaskAttempt.task_id)
+        .join(Task, Task.id == TaskAttempt.task_id)
+        .filter(TaskAttempt.user_id == user_id, TaskAttempt.is_correct == True, Task.difficulty == "hard")
+        .distinct()
+        .count()
+    )
+
+
+def _fast_tasks(db: Session, user_id: int) -> int:
+    return (
+        db.query(TaskAttempt.id)
+        .join(Task, Task.id == TaskAttempt.task_id)
         .filter(
-            UserLessonProgress.user_id == user_id,
-            UserLessonProgress.status == "completed",
+            TaskAttempt.user_id == user_id,
+            TaskAttempt.is_correct == True,
+            Task.time_limit_sec.isnot(None),
+            TaskAttempt.time_spent_sec.isnot(None),
+            TaskAttempt.time_spent_sec <= (Task.time_limit_sec / 2),
         )
         .count()
     )
 
 
-def _completed_blocks_count(db: Session, user_id: int) -> int:
-    """
-    Считает блоки, где ВСЕ уроки завершены пользователем.
-    """
-    # total lessons per block + completed lessons per block
+def _active_days(db: Session, user_id: int) -> int:
+    return db.query(UserDailyActivity).filter(UserDailyActivity.user_id == user_id).count()
+
+
+def _total_points(db: Session, user_id: int) -> int:
+    user = db.query(User).filter(User.id == user_id).first()
+    return user.total_points if user else 0
+
+
+def _class_rank(db: Session, user_id: int) -> int | None:
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        return None
     rows = (
-        db.query(
-            Block.id.label("block_id"),
-            func.count(Lesson.id).label("total_lessons"),
-            func.sum(
-                case(
-                    (UserLessonProgress.status == "completed", 1),
-                    else_=0,
-                )
-            ).label("completed_lessons"),
-        )
-        .join(Lesson, Lesson.block_id == Block.id)
-        .outerjoin(
-            UserLessonProgress,
-            (UserLessonProgress.lesson_id == Lesson.id)
-            & (UserLessonProgress.user_id == user_id),
-        )
-        .group_by(Block.id)
+        db.query(User.id, User.total_points)
+        .filter(User.class_name == user.class_name)
+        .order_by(User.total_points.desc(), User.id.asc())
         .all()
     )
-
-    completed_blocks = 0
-    for r in rows:
-        total = int(r.total_lessons or 0)
-        comp = int(r.completed_lessons or 0)
-        if total > 0 and comp >= total:
-            completed_blocks += 1
-    return completed_blocks
+    for idx, row in enumerate(rows, start=1):
+        if row.id == user_id:
+            return idx
+    return None
 
 
-def apply_achievement_rules(db: Session, user_id: int) -> List[Achievement]:
-    """
-    Проверяет правила и добавляет новые достижения (если нужно).
-    Возвращает список Achievement, которые были выданы в этом вызове.
-    """
-    completed_lessons = _completed_lessons_count(db, user_id)
-    completed_blocks = _completed_blocks_count(db, user_id)
+METRICS: dict[str, Callable[[Session, int], int]] = {
+    "completed_lessons": _completed_lessons,
+    "solved_tasks": _solved_tasks,
+    "hard_tasks": _hard_tasks,
+    "fast_tasks": _fast_tasks,
+    "active_days": _active_days,
+    "total_points": _total_points,
+}
 
-    newly_unlocked: List[Achievement] = []
 
-    for code, metric, threshold in RULES:
-        if metric == "completed_lessons" and completed_lessons < threshold:
-            continue
-        if metric == "completed_blocks" and completed_blocks < threshold:
-            continue
+def apply_achievement_rules(db: Session, user_id: int) -> list[Achievement]:
+    achievements = db.query(Achievement).order_by(Achievement.order_index.asc()).all()
+    newly_unlocked: list[Achievement] = []
+    metric_cache: dict[str, int] = {}
 
-        a = db.query(Achievement).filter(Achievement.code == code).first()
-        if not a:
+    for achievement in achievements:
+        if _is_unlocked(db, user_id, achievement.id):
             continue
 
-        if _is_unlocked(db, user_id, a.id):
+        metric = achievement.trigger_metric
+        threshold = achievement.trigger_threshold
+        if not metric or threshold is None:
             continue
 
-        _unlock(db, user_id, a)
-        newly_unlocked.append(a)
+        if metric == "class_rank_top_1":
+            rank = _class_rank(db, user_id)
+            passed = rank == 1
+        else:
+            if metric not in metric_cache:
+                metric_fn = METRICS.get(metric)
+                metric_cache[metric] = metric_fn(db, user_id) if metric_fn else 0
+            passed = metric_cache[metric] >= threshold
+
+        if passed:
+            _unlock(db, user_id, achievement)
+            newly_unlocked.append(achievement)
 
     if newly_unlocked:
         db.commit()
 
     return newly_unlocked
+
