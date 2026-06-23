@@ -1,15 +1,11 @@
-from typing import Annotated
-
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
 
 class LeaderboardItem(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
     rank: int
     user_id: int
     fullname: str
-    class_name: Annotated[str, Field(alias="class")]
+    class_name: str
     total_points: int
     completed_lessons: int
     solved_tasks: int

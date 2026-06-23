@@ -117,6 +117,10 @@ def _class_rank(db: Session, user_id: int) -> int | None:
     return None
 
 
+def _class_rank_top_1(db: Session, user_id: int) -> int:
+    return 1 if _class_rank(db, user_id) == 1 else 0
+
+
 METRICS: dict[str, Callable[[Session, int], int]] = {
     "completed_lessons": _completed_lessons,
     "solved_tasks": _solved_tasks,
@@ -124,6 +128,7 @@ METRICS: dict[str, Callable[[Session, int], int]] = {
     "fast_tasks": _fast_tasks,
     "active_days": _active_days,
     "total_points": _total_points,
+    "class_rank_top_1": _class_rank_top_1,
 }
 
 
@@ -141,14 +146,10 @@ def apply_achievement_rules(db: Session, user_id: int) -> list[Achievement]:
         if not metric or threshold is None:
             continue
 
-        if metric == "class_rank_top_1":
-            rank = _class_rank(db, user_id)
-            passed = rank == 1
-        else:
-            if metric not in metric_cache:
-                metric_fn = METRICS.get(metric)
-                metric_cache[metric] = metric_fn(db, user_id) if metric_fn else 0
-            passed = metric_cache[metric] >= threshold
+        if metric not in metric_cache:
+            metric_fn = METRICS.get(metric)
+            metric_cache[metric] = metric_fn(db, user_id) if metric_fn else 0
+        passed = metric_cache[metric] >= threshold
 
         if passed:
             _unlock(db, user_id, achievement)
@@ -158,4 +159,3 @@ def apply_achievement_rules(db: Session, user_id: int) -> list[Achievement]:
         db.commit()
 
     return newly_unlocked
-

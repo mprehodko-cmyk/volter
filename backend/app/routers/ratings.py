@@ -5,45 +5,11 @@ from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
 from ..db import get_db
-from ..models import TaskAttempt, User, UserAchievement, UserLessonProgress
+from ..models import User
 from ..schemas_rating import LeaderboardItem, LeaderboardResponse, RatingSummary
+from ..services.stats import aggregate_user_stats
 
 router = APIRouter()
-
-
-def _completed_lessons(db: Session, user_id: int) -> int:
-    return (
-        db.query(UserLessonProgress)
-        .filter(UserLessonProgress.user_id == user_id, UserLessonProgress.status == "completed")
-        .count()
-    )
-
-
-def _solved_tasks(db: Session, user_id: int) -> int:
-    return (
-        db.query(TaskAttempt.task_id)
-        .filter(TaskAttempt.user_id == user_id, TaskAttempt.is_correct == True)
-        .distinct()
-        .count()
-    )
-
-
-def _achievements_count(db: Session, user_id: int) -> int:
-    return db.query(UserAchievement).filter(UserAchievement.user_id == user_id).count()
-
-
-def _leaderboard_item(db: Session, user: User, rank: int) -> LeaderboardItem:
-    return LeaderboardItem(
-        rank=rank,
-        user_id=user.id,
-        fullname=user.fullname,
-        class_name=user.class_name,
-        total_points=user.total_points,
-        completed_lessons=_completed_lessons(db, user.id),
-        solved_tasks=_solved_tasks(db, user.id),
-        achievements_count=_achievements_count(db, user.id),
-        current_streak=user.current_streak,
-    )
 
 
 def _rank_for_user(users: list[User], user_id: int) -> int | None:
@@ -51,6 +17,27 @@ def _rank_for_user(users: list[User], user_id: int) -> int | None:
         if user.id == user_id:
             return idx
     return None
+
+
+def _leaderboard_items(db: Session, users: list[User]) -> list[LeaderboardItem]:
+    stats_by_user = aggregate_user_stats(db, [user.id for user in users])
+    items: list[LeaderboardItem] = []
+    for rank, user in enumerate(users, start=1):
+        stats = stats_by_user[user.id]
+        items.append(
+            LeaderboardItem(
+                rank=rank,
+                user_id=user.id,
+                fullname=user.fullname,
+                class_name=user.class_name,
+                total_points=user.total_points,
+                completed_lessons=stats.completed_lessons,
+                solved_tasks=stats.solved_tasks,
+                achievements_count=stats.achievements_count,
+                current_streak=user.current_streak,
+            )
+        )
+    return items
 
 
 @router.get("/me", response_model=RatingSummary)
@@ -63,14 +50,15 @@ def my_rating(request: Request, db: Session = Depends(get_db)):
         .all()
     )
     global_users = db.query(User).order_by(User.total_points.desc(), User.id.asc()).all()
+    stats = aggregate_user_stats(db, [user.id])[user.id]
 
     return RatingSummary(
         total_points=user.total_points,
         class_rank=_rank_for_user(class_users, user.id),
         global_rank=_rank_for_user(global_users, user.id),
-        completed_lessons=_completed_lessons(db, user.id),
-        solved_tasks=_solved_tasks(db, user.id),
-        achievements_count=_achievements_count(db, user.id),
+        completed_lessons=stats.completed_lessons,
+        solved_tasks=stats.solved_tasks,
+        achievements_count=stats.achievements_count,
         current_streak=user.current_streak,
         best_streak=user.best_streak,
     )
@@ -83,23 +71,17 @@ def class_leaderboard(
     db: Session = Depends(get_db),
 ):
     user = get_current_user(request, db)
-    users = (
-        db.query(User)
-        .filter(User.class_name == user.class_name)
-        .order_by(User.total_points.desc(), User.id.asc())
-        .limit(limit)
-        .all()
-    )
     full_rank_users = (
         db.query(User)
         .filter(User.class_name == user.class_name)
         .order_by(User.total_points.desc(), User.id.asc())
         .all()
     )
+    users = full_rank_users[:limit]
     return LeaderboardResponse(
         scope=f"class:{user.class_name}",
         current_user_rank=_rank_for_user(full_rank_users, user.id),
-        items=[_leaderboard_item(db, row, rank) for rank, row in enumerate(users, start=1)],
+        items=_leaderboard_items(db, users),
     )
 
 
@@ -110,11 +92,10 @@ def global_leaderboard(
     db: Session = Depends(get_db),
 ):
     user = get_current_user(request, db)
-    users = db.query(User).order_by(User.total_points.desc(), User.id.asc()).limit(limit).all()
     full_rank_users = db.query(User).order_by(User.total_points.desc(), User.id.asc()).all()
+    users = full_rank_users[:limit]
     return LeaderboardResponse(
         scope="global",
         current_user_rank=_rank_for_user(full_rank_users, user.id),
-        items=[_leaderboard_item(db, row, rank) for rank, row in enumerate(users, start=1)],
+        items=_leaderboard_items(db, users),
     )
-

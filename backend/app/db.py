@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, Session
 from pathlib import Path
 from typing import Generator
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
 
 from .config import settings
 from .models import Base
@@ -32,14 +33,14 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, futu
 
 
 def init_db() -> None:
-    """
-    Для MVP оставляем create_all.
-    В проде лучше перейти на Alembic миграции, но это не блокирует твою разработку сейчас.
-    """
+    if settings.is_prod and settings.auto_create_schema:
+        raise RuntimeError("AUTO_CREATE_SCHEMA must be disabled in prod; run Alembic migrations instead")
+    if settings.is_prod and (settings.seed_test_users or settings.seed_content):
+        raise RuntimeError("SEED_TEST_USERS and SEED_CONTENT must be disabled in prod")
+
     if settings.auto_create_schema:
         Base.metadata.create_all(bind=engine)
 
-    # seeds — обычно только dev
     with SessionLocal() as db:
         if settings.seed_test_users:
             seed_test_users(db)
