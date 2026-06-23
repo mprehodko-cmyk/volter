@@ -32,6 +32,14 @@ TEST_USERS = [
         "birthdate": "2006-11-30",
         "registered": "2024-01-10T09:15:00.000Z",
     },
+    {
+        "login": "teacher",
+        "password": "teacher123",
+        "fullname": "Кузнецова Мария Сергеевна",
+        "class": "10",
+        "birthdate": "1988-03-12",
+        "registered": "2024-01-12T11:00:00.000Z",
+    },
 ]
 
 
@@ -61,7 +69,7 @@ def seed_test_users(db: Session) -> None:
             password_hash=hash_password(u["password"]),
             fullname=u["fullname"],
             class_name=u["class"],
-            role="admin" if u["login"] == "admin" else "student",
+            role="admin" if u["login"] == "admin" else "teacher" if u["login"] == "teacher" else "student",
             birthdate=_parse_birthdate(u["birthdate"]),
             registered=_parse_registered(u["registered"]),
             last_login=None,

@@ -1,0 +1,9 @@
+.git
+.venv
+**/__pycache__
+**/*.pyc
+backend/data
+backend/.pytest_cache
+deploy/certs
+deploy/.env
+front_maket

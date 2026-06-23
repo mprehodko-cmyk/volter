@@ -4,7 +4,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -87,6 +87,18 @@ if settings.frontend_dir:
 
         @app.get("/")
         def root_index():
+            index_file = os.path.join(frontend_path, "index.html")
+            if os.path.exists(index_file):
+                return FileResponse(index_file)
+            return JSONResponse(
+                status_code=404,
+                content={"error": "index.html not found in FRONTEND_DIR"},
+            )
+
+        @app.get("/{full_path:path}")
+        def spa_fallback(full_path: str):
+            if full_path.startswith("api/") or full_path.startswith("static/"):
+                raise HTTPException(status_code=404, detail="Not found")
             index_file = os.path.join(frontend_path, "index.html")
             if os.path.exists(index_file):
                 return FileResponse(index_file)
