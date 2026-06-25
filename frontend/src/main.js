@@ -206,7 +206,7 @@ function renderLanding() {
           <div class="section-head"><h2>Точки входа</h2></div>
           <div class="grid">
             ${door("Я ученик", "Уроки, задания, рейтинг и достижения.", "/register")}
-            ${door("Я учитель", "Аналитика класса, темы и экспорт CSV.", "/login")}
+            ${door("Я учитель", "Аналитика класса, темы и экспорт CSV.", "/register")}
             ${door("Школа / админ", "Управление блоками, уроками, заданиями и видео.", "/login")}
           </div>
         </div>
@@ -250,7 +250,8 @@ function door(title, text, href) {
       <div class="caption">дверь</div>
       <h3>${esc(title)} →</h3>
       <p class="muted small">${esc(text)}</p>
-      ${title.includes("учитель") ? '<p class="muted small" style="margin-top:12px">Учётную запись преподавателя выдаёт администратор школы.</p>' : ""}
+      ${title.includes("учитель") || title.includes("админ") ? 
+        '<p class="muted small" style="margin-top:12px">Учётную запись преподавателя выдаёт администратор школы.</p>' : ""}
     </a>
   `;
 }
@@ -295,7 +296,14 @@ function renderRegister() {
       <form class="auth-card form" data-form="register">
         <div>
           <h1>Регистрация</h1>
-          <p class="muted small">Новая учётная запись создаётся для ученика.</p>
+          <p class="muted small">Выберите, кем вы хотите быть в системе.</p>
+        </div>
+        <div class="field">
+          <label>Я регистрируюсь как</label>
+          <select name="role" required>
+            <option value="student">Ученик</option>
+            <option value="teacher">Учитель</option>
+          </select>
         </div>
         <div class="field">
           <label for="fullname">ФИО</label>

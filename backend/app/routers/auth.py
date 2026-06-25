@@ -51,6 +51,7 @@ def register(payload: RegisterIn, request: Request, resp: Response, db: Session 
         fullname=payload.fullname.strip(),
         class_name=payload.class_name.strip(),
         birthdate=payload.birthdate,
+        role=payload.role,                 
         registered=datetime.utcnow(),
         last_login=None,
     )

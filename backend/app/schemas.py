@@ -10,6 +10,8 @@ class RegisterIn(BaseModel):
     fullname: str = Field(min_length=3, max_length=200)
     class_name: str = Field(min_length=1, max_length=32)
     birthdate: Optional[date] = None
+    role: str = Field(default="student", pattern="^(student|teacher)$")  # ← добавлено
+
 
     @model_validator(mode="before")
     @classmethod
@@ -34,4 +36,3 @@ class UserOut(BaseModel):
     total_points: int = 0
     current_streak: int = 0
     best_streak: int = 0
-
